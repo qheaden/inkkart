@@ -61,6 +61,34 @@
       @media (max-width: 640px), (pointer: coarse) {
         body.touch-mode #hud-msg { font-size: 30px; }
       }
+
+      /* --- Main menu (arcade style) --- */
+      #menu { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; padding: clamp(18px, 6vh, 64px) 4vw clamp(18px, 5vh, 44px); text-align: center; background: radial-gradient(130% 110% at 50% -10%, rgba(35, 24, 84, 0.88) 0%, rgba(13, 16, 34, 0.92) 55%, rgba(5, 6, 13, 0.97) 100%); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); transition: opacity 0.45s ease, visibility 0.45s ease; }
+      #menu::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(255,255,255,0.045) 0 2px, transparent 2px 6px); mix-blend-mode: overlay; opacity: 0.6; }
+      #menu.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+      #menu .menu-top { position: relative; display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.6vh, 14px); }
+      .menu-title { font-size: clamp(3.2rem, 13vw, 7.6rem); font-weight: 900; font-style: italic; letter-spacing: 0.02em; line-height: 0.95; transform: skew(-6deg); background: linear-gradient(180deg, #fff8c9 0%, #ffd34d 32%, #ff8a3c 62%, #ff4d6d 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 6px 0 rgba(64, 10, 40, 0.9)) drop-shadow(0 0 30px rgba(255, 165, 60, 0.45)); }
+      @supports not ((-webkit-background-clip: text) or (background-clip: text)) { .menu-title { color: #ffd34d; } }
+      .menu-subtitle { color: #8fd3ff; letter-spacing: 0.5em; text-indent: 0.5em; font-weight: 800; font-size: clamp(0.6rem, 1.7vw, 0.92rem); text-shadow: 0 0 14px rgba(143, 211, 255, 0.6); }
+      .menu-actions { position: relative; margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: clamp(0.9rem, 2.6vh, 1.7rem); }
+      .menu-start { font: inherit; font-size: clamp(1.15rem, 2.7vw, 1.6rem); font-weight: 900; font-style: italic; letter-spacing: 0.22em; text-indent: 0.22em; color: #2b1408; padding: 1.05rem 2.9rem; border: 3px solid #2b1408; border-radius: 16px; background: linear-gradient(180deg, #ffe27a 0%, #ffb347 55%, #ff8a3c 100%); box-shadow: 0 7px 0 #8a3d12, 0 0 34px rgba(255, 190, 70, 0.55); cursor: pointer; transition: transform 0.12s ease, box-shadow 0.12s ease; animation: menuPulse 1.7s ease-in-out infinite; }
+      .menu-start:hover { transform: translateY(-2px); }
+      .menu-start:active { transform: translateY(5px); box-shadow: 0 2px 0 #8a3d12, 0 0 22px rgba(255, 190, 70, 0.4); animation: none; }
+      .menu-start:focus-visible { outline: 4px solid #ffffff; outline-offset: 4px; }
+      @keyframes menuPulse { 0%, 100% { box-shadow: 0 7px 0 #8a3d12, 0 0 22px rgba(255, 190, 70, 0.35); } 50% { box-shadow: 0 7px 0 #8a3d12, 0 0 44px rgba(255, 190, 70, 0.75); } }
+      .menu-hint { color: rgba(230, 238, 250, 0.66); letter-spacing: 0.32em; text-indent: 0.32em; font-size: 0.72rem; font-weight: 700; animation: menuBlink 1.2s steps(2, start) infinite; }
+      .menu-hint b { color: #ffd34d; }
+      @keyframes menuBlink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.25; } }
+      /* HUD + touch controls stay hidden while the menu is up */
+      body.menu-mode .hud, body.menu-mode #touch-controls { display: none; }
+      @media (max-width: 640px) {
+        .menu-hint { display: none; }
+        .menu-start { padding: 0.9rem 2.2rem; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .menu-start, .menu-hint { animation: none; }
+        #menu { transition: none; }
+      }
     </style>
   </head>
   <body>
@@ -96,6 +124,16 @@
           <button class="tc-btn tc-brake" data-button="brake" type="button" aria-label="Brake"><span class="tc-arrow">▼</span><span class="tc-label">BRAKE</span></button>
           <button class="tc-btn tc-throttle" data-button="throttle" type="button" aria-label="Throttle"><span class="tc-arrow">▲</span><span class="tc-label">GAS</span></button>
         </div>
+      </div>
+    </div>
+    <div id="menu" class="menu" role="dialog" aria-modal="true" aria-labelledby="menu-title" aria-hidden="false">
+      <div class="menu-top">
+        <h1 id="menu-title" class="menu-title">InkKart</h1>
+        <p class="menu-subtitle">3D KART TIME TRIAL</p>
+      </div>
+      <div class="menu-actions">
+        <button id="menu-start" class="menu-start" type="button">START</button>
+        <p class="menu-hint">PRESS <b>ENTER</b> OR CLICK <b>START</b></p>
       </div>
     </div>
     <script type="module" src="/main.js"></script>

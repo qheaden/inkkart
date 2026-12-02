@@ -15,7 +15,7 @@ from `index.html`. All state lives in the engine; the HUD only displays it.
 ## Key API
 
 - `HudSnapshot` — the full state the HUD needs:
-  `status` (`'countdown' | 'running' | 'finished'`), `countdown`, `lap`,
+  `status` (`'menu' | 'countdown' | 'running' | 'finished'`), `countdown`, `lap`,
   `currentLapTime`, `lastLap`, `bestLap`, `speedKmh`, `onTrack`, `message`,
   `messageKind` (`'info' | 'lap' | 'best' | 'countdown'`).
 - `Hud` — constructed with the HUD elements already present in the DOM (the
@@ -42,6 +42,13 @@ around the on-screen controls:
 - `.hud-br` (speed) and `.hud-tr` (best/last) stack at the top-right, under
   each other, so the pedals don't cover the speed readout.
 - `#hud-note` (OFF TRACK / GET READY) moves up, off the bottom edge.
+
+## Menu mode
+
+While the arcade main menu is up (`body.menu-mode`, see `docs/menu.md`), the HUD
+is hidden via CSS and the engine skips `hud.update()` entirely — no time or
+speed readouts are written behind the overlay. `status` is `'menu'` so any
+consumer can tell the menu is showing.
 
 ## Notes
 

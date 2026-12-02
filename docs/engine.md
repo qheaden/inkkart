@@ -5,14 +5,15 @@ opponents, the timer, the sound engine, the HUD, the input wiring and the
 game loop. Ties the pure logic modules together and exposes debug hooks.
 
 **Source:** `src/game/engine.ts` (the composition root), with per-frame
-behavior mirrored in `src/main.ts` (bootstrap + R-reset + debug hook)
+behavior mirrored in `src/main.ts` (bootstrap + menu wiring + R-reset + debug hook)
 **Tests:** `tests/integration.test.ts`, plus in-browser verification hooks
 
 ## Purpose
 
-Build the world once, then run the loop: countdown → GO → running, applying
-physics to the kart and every opponent, resolving collisions, ticking the
-timer, updating visuals/audio/camera/HUD, and rendering.
+Build the world once, then run the loop: menu → countdown → GO → running,
+applying physics to the kart and every opponent, resolving collisions, ticking
+the timer, updating visuals/audio/camera/HUD, and rendering. The arcade main
+menu (see `docs/menu.md`) is the starting gate; the engine idles behind it.
 
 ## Composition
 
@@ -28,7 +29,11 @@ The engine constructs and owns:
 ## Lifecycle
 
 1. `start()` — begins the rAF loop. `dt` is clamped to `[0.0001, 0.05]` s.
-2. `frame(dt)` — two states:
+2. `frame(dt)` — three states:
+   - **menu**: the arcade main menu is up (see `docs/menu.md`). No race state
+     advances; the kart and opponents hold still, the camera keeps the
+     chase-cam angle, and the scene still renders as a backdrop. No sound,
+     HUD updates or button prompts.
    - **countdown** (3.6 s): decrements `countdown`, emits `3`/`2`/`1` messages
      and beeps at 2.6 / 1.6 / 0.6 thresholds, then at the 0.6 threshold flips to
      running, resets the timer and clock, plays the GO beep. Steering is
@@ -39,11 +44,14 @@ The engine constructs and owns:
      opponent-vs-opponent pairs (OBB); updates the timer (lap events → message
      + lap jingle); computes visual speed, slip-based camera shake and
      audio/HUD/camera/render.
-3. `destroy()` — stops the loop, detaches input/listeners, removes the
-   `touch-mode` class and the global debug hook.
-4. `reset()` (bound to `R` in `main.ts`) — respawns the kart and all
+3. `reset()` (bound to `R` in `main.ts`) — respawns the kart and all
    opponents, resets the timer and clock, returns to countdown, fades audio
-   out and places the camera immediately.
+   out and places the camera immediately. Disabled while the menu is up.
+4. `beginRace()` — called when the menu's start trigger fires: unlocks the
+   audio context (the call site is a user gesture), clears any held
+   keyboard/touch keys, then runs `reset()` to enter the countdown.
+5. `destroy()` — stops the loop, detaches input/listeners, removes the
+   `touch-mode` class and the global debug hook.
 
 ## Camera
 
@@ -83,7 +91,8 @@ keyboard path is byte-for-byte the same.
 - `getOpponents()` — per-opponent state (name/color/position/heading/speed/
   progress/distance/onTrack/steer/throttle/targetLateral/lateral offset).
 
-`window.__kartDebug.getSnapshot` is also installed by `main.ts`.
+`window.__kartDebug.getSnapshot` is also installed by `main.ts`, alongside
+`menuPhase()` which reports the menu phase (`menu` or `racing`).
 
 ## Notes
 

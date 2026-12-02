@@ -2,7 +2,7 @@ import { formatTime } from './timer';
 
 export interface HudSnapshot {
   running: boolean;
-  status: 'countdown' | 'running' | 'finished';
+  status: 'menu' | 'countdown' | 'running' | 'finished';
   countdown: number;
   lap: number;
   currentLapTime: number;

@@ -22,6 +22,10 @@ bun run start   # build + serve on http://localhost:3000/
 | `Space` | handbrake — cuts the engine and reduces grip |
 | `R` | reset the player and all opponents to the grid |
 
+The race starts from the arcade main menu: the large **InkKart** title up top,
+a pulsing START button below it. Click START or press Enter/Space to begin —
+the menu then hides and the countdown runs as usual.
+
 **On mobile (touch) devices** the keyboard is not required: on-screen controls
 appear automatically — steer ◀ ▶ (bottom-left), GAS ▲ / BRAKE ▼ (bottom-right),
 plus HANDBRAKE (hold) and a ↺ RESET tap below them. Keyboard and touch inputs
@@ -69,12 +73,13 @@ src/
                      speed-proportional braking, chase avoidance, OBB collisions (SAT)
     kart.ts          kart mesh (steer-group front wheels, body roll/pitch)
     world.ts         sky, ground, track ribbon, scenery assembly
-    engine.ts        game loop (countdown → GO → running), collisions, camera, HUD,
+    engine.ts        game loop (menu → countdown → GO → running), collisions, camera, HUD,
                      debug hooks (getSnapshot / getOpponents / reset)
+    menu.ts           arcade main menu: large title + START button, one-way phase machine
     audio.ts         Web Audio engine: engine tones, drift gain by slip, countdown beeps,
                      lap jingle
     hud.ts           HUD driver (lap time, best/last, speed, messages)
-tests/               bun:test — unit, integration and opponent coverage (109 tests)
+tests/               bun:test — unit, integration and opponent coverage (135 tests)
 ```
 
 Design highlights:
@@ -97,10 +102,11 @@ Design highlights:
 bun test
 ```
 
-109 tests across 9 files: track/physics/timer/scenery/audio/input/touch units, the
+135 tests across 10 files: track/physics/timer/scenery/audio/input/touch units, the
 high-speed grip fade (pure curve + faded vs full-grip sliding behavior), opponent
-spawning/lines/avoidance/chase/OBB, lap integration for all nine karts, and a
-full-lap autopilot smoke test through the real physics.
+spawning/lines/avoidance/chase/OBB, lap integration for all nine karts, an
+arcade-menu lifecycle/validation suite, and a full-lap autopilot smoke test
+through the real physics.
 
 ## Why "InkKart"?
 

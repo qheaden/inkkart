@@ -31,7 +31,7 @@ interface OpponentEntry {
 }
 
 export interface GameSnapshot {
-  status: 'countdown' | 'running' | 'finished';
+  status: 'menu' | 'countdown' | 'running' | 'finished';
   countdown: number;
   lap: number;
   raceTime: number;
@@ -81,7 +81,7 @@ export class GameEngine {
   private sceneryItems: SceneryItem[] = [];
   private trackGroup?: THREE.Group;
 
-  private status: 'countdown' | 'running' | 'finished' = 'countdown';
+  private status: 'menu' | 'countdown' | 'running' | 'finished' = 'menu';
   private countdown = COUNTDOWN_DURATION;
   private lastCountdownStep = -1;
   private raceTime = 0;
@@ -156,7 +156,7 @@ export class GameEngine {
     const touchInfo = detectTouchDevice();
     if (shouldShowTouchControls(touchInfo)) this.enableTouchControls();
 
-    this.status = 'countdown';
+    this.status = 'menu';
     this.countdown = COUNTDOWN_DURATION;
     this.placeCameraImmediate();
 
@@ -355,6 +355,18 @@ export class GameEngine {
     this.placeCameraImmediate();
   }
 
+  /**
+   * Leave the menu and start the race. Called from a user gesture, so the
+   * audio context can be unlocked here.
+   */
+  beginRace(): void {
+    this.unlockAudio();
+    // clear any held keys so the kart doesn't start with stale input
+    Object.assign(this.keys, defaultKeys());
+    Object.assign(this.touchKeys, defaultKeys());
+    this.reset();
+  }
+
   start(): void {
     this.running = true;
     this.lastTimestamp = performance.now();
@@ -386,6 +398,15 @@ export class GameEngine {
   }
 
   private frame(dt: number): void {
+    if (this.status === 'menu') {
+      // idle backdrop behind the menu: kart and camera hold still, no sound
+      this.updateKartVisual(0, this.steerSmooth, 0);
+      this.updateOpponentVisuals(0);
+      this.updateCamera(dt);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
     if (this.status === 'countdown') {
       this.countdown -= dt;
       const step = this.countdown > 2.6 ? 3 : this.countdown > 1.6 ? 2 : this.countdown > 0.6 ? 1 : 0;
