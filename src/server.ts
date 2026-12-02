@@ -1,4 +1,6 @@
 const port = Number(process.env.PORT ?? 3000);
+// listen on all interfaces so the game is reachable over the LAN
+const hostname = '0.0.0.0';
 const root = new URL('../dist/', import.meta.url).pathname;
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -23,6 +25,7 @@ function safePath(reqPath: string): string | null {
 }
 
 Bun.serve({
+  hostname,
   port,
   async fetch(req) {
     const url = new URL(req.url);
@@ -52,4 +55,4 @@ Bun.serve({
   },
 });
 
-console.log(`Kart racer dev server: http://localhost:${port}/`);
+console.log(`Kart racer dev server: http://localhost:${port}/ (listening on ${hostname}:${port})`);
