@@ -58,8 +58,47 @@ export const DEFAULT_OPPONENT_PHYSICS: PhysicsParams = Object.freeze({
 /** Absolute top speed the computer players hold on straights (world units/s). */
 export const MAX_OPPONENT_SPEED = 64;
 
-/** How close (in world units) counts as "the player is in our way". */
-export const AVOID_DISTANCE = 12;
+/**
+ * Rubber-banding: the straight-line target-speed ceiling and physical
+ * max-speed ceiling of an opponent rise by this factor once the player is
+ * ahead of them, so the field chases down anyone in front. Corner
+ * braking is left untouched — the boost only raises the straight ceiling.
+ */
+export const RUBBER_BAND_MAX_BOOST = 0.35;
+
+/** Gap (world units) at which the full rubber-band boost applies. */
+export const RUBBER_BAND_FULL_BOOST_AT = 30;
+
+/**
+ * Wrap-safe signed progress of the player relative to a kart, in world
+ * units: positive when the player is ahead of the kart, negative when
+ * behind, 0 when level. Uses the track's centerline progress, so the race
+ * loop wraps correctly at the start/finish line.
+ */
+export function relativeProgress(track: Track, kart: KartState, player: KartState): number {
+  const kartProgress = track.closestPoint(kart.x, kart.z).progress;
+  const playerProgress = track.closestPoint(player.x, player.z).progress;
+  let d = playerProgress - kartProgress;
+  if (d > 0.5) d -= 1;
+  if (d < -0.5) d += 1;
+  return d * track.length;
+}
+
+/**
+ * Rubber-band multiplier for an opponent kart. 1 when the player is not
+ * ahead; ramps linearly to 1 + maxBoost (default 1.35) once the player is
+ * `fullBoostAt` (default 30) world units ahead. Never below 1 — the field
+ * never slows to help anyone stay in front.
+ */
+export function rubberBandFactor(
+  relative: number,
+  opts: { maxBoost?: number; fullBoostAt?: number } = {},
+): number {
+  const maxBoost = opts.maxBoost ?? RUBBER_BAND_MAX_BOOST;
+  const fullBoostAt = opts.fullBoostAt ?? RUBBER_BAND_FULL_BOOST_AT;
+  if (relative <= 0) return 1;
+  return 1 + Math.min(1, relative / fullBoostAt) * maxBoost;
+}
 
 /** How many centerline samples ahead to aim at when steering. */
 export const LOOKAHEAD_SAMPLES = 26;
@@ -86,72 +125,32 @@ export function lateralOffset(track: Track, x: number, z: number): number {
 }
 
 /**
- * The lateral target an opponent should aim at for the current frame.
- * Defaults to the spec's preferred line; if the player is close, the kart
- * swings to the far side of the ribbon.
- */
-export function opponentTargetLateral(
-  track: Track,
-  kart: KartState,
-  player: KartState,
-  preferredLateral: number,
-  avoidDistance: number = AVOID_DISTANCE,
-): { lateral: number; avoided: boolean } {
-  const n = track.closestPoint(kart.x, kart.z);
-  const s = track.getSample(n.index);
-  const dx = player.x - kart.x;
-  const dz = player.z - kart.z;
-  const dist = Math.hypot(dx, dz);
-
-  if (dist >= avoidDistance || dist < 1e-6) {
-    return { lateral: preferredLateral, avoided: false };
-  }
-
-  const playerLateral = dx * s.nx + dz * s.nz;
-  const limit = track.halfWidth - RIBBON_MARGIN;
-
-  // Push to the side of the ribbon opposite the player's side.
-  // When the player is dead ahead on centerline, swing to the side the
-  // preferred line is NOT on.
-  let away: number;
-  if (Math.abs(playerLateral) < 1.0) {
-    away = preferredLateral >= 0 ? -1 : 1;
-  } else {
-    away = playerLateral > 0 ? -1 : 1;
-  }
-  const lateral = Math.max(-limit, Math.min(limit, away * limit));
-  return { lateral, avoided: true };
-}
-
-/**
  * The opponent's control input for one frame.
- * Follows its preferred line and swings to the far side of the ribbon when
- * the player is nearby (aiming nearer so the swing completes in time),
- * and throttles back in tight corners.
+ * Follows its preferred line through corners and straights at full pace —
+ * no deliberate distance-keeping from the player; any contact is settled
+ * by the physical OBB collision resolution. Throttles back in tight corners
+ * and chases past the normal straight-line ceiling when the player is ahead
+ * (rubber banding, see `rubberBandFactor`).
  */
 export function opponentInput(
   track: Track,
   kart: KartState,
-  player: KartState,
   spec: OpponentSpec,
-  opts: { lookahead?: number; avoidDistance?: number } = {},
+  opts: { lookahead?: number; rubberBand?: number } = {},
 ): KartInput {
-  const avoidDistance = opts.avoidDistance ?? AVOID_DISTANCE;
+  const rubberBand = opts.rubberBand ?? 1;
   const n = track.closestPoint(kart.x, kart.z);
-  const target = opponentTargetLateral(track, kart, player, spec.preferredLateral, avoidDistance);
   const fwd = forwardSpeed(kart);
 
-  // Aim at a point on the desired line ahead of the kart. Corner-aware
+  // Aim at a point on the preferred line ahead of the kart. Corner-aware
   // lookahead: shorter in sharp corners so the aim point stays on the ribbon,
   // longer on straights (predictive driving).
   const localRadius = track.radiusAt(n.index);
   const cornerAware = Math.max(0, Math.min(1, 1 - localRadius / 130));
-  const lookahead = target.avoided
-    ? Math.min(opts.lookahead ?? LOOKAHEAD_SAMPLES, 12)
-    : Math.max(9, Math.round((opts.lookahead ?? LOOKAHEAD_SAMPLES) * (1 - cornerAware * 0.62)));
+  const lookahead = Math.max(9, Math.round((opts.lookahead ?? LOOKAHEAD_SAMPLES) * (1 - cornerAware * 0.62)));
   const aimSample = track.getSample((n.index + lookahead) % track.samples.length);
   const limit = track.halfWidth - RIBBON_MARGIN;
-  const aimLateral = Math.max(-limit, Math.min(limit, target.lateral));
+  const aimLateral = Math.max(-limit, Math.min(limit, spec.preferredLateral));
   const targetX = aimSample.x + aimSample.nx * aimLateral;
   const targetZ = aimSample.z + aimSample.nz * aimLateral;
   const steer = steerTowardPoint(kart, targetX, targetZ);
@@ -164,14 +163,17 @@ export function opponentInput(
     const r = track.radiusAt((n.index + i) % track.samples.length);
     if (r < radius) radius = r;
   }
-  const targetSpeed = Number.isFinite(radius)
-    ? Math.max(16, Math.min(MAX_OPPONENT_SPEED, 7.2 * Math.sqrt(radius)))
-    : MAX_OPPONENT_SPEED;
+  // Rubber band: when the player is ahead of the kart the straight-line
+  // ceiling is raised so the chase can actually get going. Corner targets
+  // (sqrt-radius limited) are untouched — the kart keeps braking like itself.
+  const sqrtSpeed = Number.isFinite(radius) ? 7.2 * Math.sqrt(radius) : Infinity;
+  const isStraight = sqrtSpeed >= MAX_OPPONENT_SPEED;
+  const targetSpeed = isStraight
+    ? MAX_OPPONENT_SPEED * rubberBand
+    : Math.max(16, Math.min(MAX_OPPONENT_SPEED, sqrtSpeed));
 
   let throttle: number;
-  if (target.avoided) {
-    throttle = Math.abs(steer) > 0.6 ? 0.5 : 0.85;
-  } else if (fwd > targetSpeed + 3) {
+  if (fwd > targetSpeed + 3) {
     throttle = -0.9;
   } else {
     throttle = Math.abs(steer) > 0.55 ? 0.45 : 1;

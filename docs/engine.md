@@ -89,7 +89,8 @@ keyboard path is byte-for-byte the same.
   groups and all wheels).
 - `getBannerInfo()` — start-gantry banner planes (rotation, normal, position).
 - `getOpponents()` — per-opponent state (name/color/position/heading/speed/
-  progress/distance/onTrack/steer/throttle/targetLateral/lateral offset).
+  progress/distance/onTrack/steer/throttle/targetLateral/lateral offset/
+  rubber-band factor).
 
 `window.__kartDebug.getSnapshot` is also installed by `main.ts`, alongside
 `menuPhase()` which reports the menu phase (`menu` or `racing`).

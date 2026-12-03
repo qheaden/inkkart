@@ -6,10 +6,12 @@ import {
   DEFAULT_OPPONENTS,
   DEFAULT_OPPONENT_PHYSICS,
   MAX_OPPONENT_SPEED,
-  AVOID_DISTANCE,
+  relativeProgress,
+  rubberBandFactor,
+  RUBBER_BAND_MAX_BOOST,
+  RUBBER_BAND_FULL_BOOST_AT,
   spawnOpponent,
   lateralOffset,
-  opponentTargetLateral,
   opponentInput,
   kartObbCorners,
   obbCollision,
@@ -20,6 +22,17 @@ import {
 import { steerInputTowardCenterline } from './helpers';
 
 const track = new Track(DEFAULT_TRACK);
+
+/** Big-circle track: no corners anywhere, so chase/boost scenarios are clean. */
+function makeCircleTrack(radius: number): Track {
+  const controlPoints: Array<[number, number]> = [];
+  const controlCount = 16;
+  for (let i = 0; i < controlCount; i++) {
+    const a = (i / controlCount) * Math.PI * 2;
+    controlPoints.push([Math.cos(a) * radius, Math.sin(a) * radius]);
+  }
+  return new Track({ width: 16, sampleCount: 360, controlPoints });
+}
 
 function freshSpawn(spec: OpponentSpec) {
   return spawnOpponent(track, spec);
@@ -91,9 +104,8 @@ describe('computer players: steering lines', () => {
   test('follow the centerline region of their preferred line on straights', () => {
     const spec = DEFAULT_OPPONENTS[0]!;
     const kart = freshSpawn(spec); // on preferred line, heading along track
-    // faraway player so avoidance never triggers
-    const player = createKart(2000, 2000, 0);
-    const input = opponentInput(track, kart, player, spec);
+    // faraway player
+    const input = opponentInput(track, kart, spec);
     expect(Math.abs(input.steer)).toBeLessThan(0.25);
     expect(input.throttle).toBeGreaterThan(0.8);
   });
@@ -106,8 +118,7 @@ describe('computer players: steering lines', () => {
     // shift the kart toward the center (+2 toward the middle)
     kart.x += s.nx * 2;
     kart.z += s.nz * 2;
-    const player = createKart(2000, 2000, 0);
-    const input = opponentInput(track, kart, player, spec);
+    const input = opponentInput(track, kart, spec);
     // preferred line is further left; kart is now right of it => turn left
     expect(input.steer).toBeGreaterThan(0.1);
   });
@@ -115,51 +126,24 @@ describe('computer players: steering lines', () => {
   test('throttle stays within [0,1]', () => {
     const spec = DEFAULT_OPPONENTS[0]!;
     const kart = freshSpawn(spec);
-    const player = createKart(2000, 2000, 0);
-    const input = opponentInput(track, kart, player, spec);
+    const input = opponentInput(track, kart, spec);
     expect(input.throttle).toBeGreaterThanOrEqual(0);
     expect(input.throttle).toBeLessThanOrEqual(1);
   });
 });
 
-describe('computer players: avoidance', () => {
-  test('swings to the far side of the ribbon when the player is ahead', () => {
+describe('computer players: presence around the player', () => {
+  test('is player-insensitive — same line and pace whether the player is alongside or far away', () => {
     const spec = DEFAULT_OPPONENTS[0]!; // prefers -3.4
     const kart = freshSpawn(spec);
-    // player directly ahead along the kart's forward direction (dead ahead)
-    const fx = Math.sin(kart.heading);
-    const fz = Math.cos(kart.heading);
-    const player = createKart(kart.x + fx * 5.5, kart.z + fz * 5.5, kart.heading);
-    const expectedDist = Math.hypot(player.x - kart.x, player.z - kart.z);
-    expect(expectedDist).toBeLessThan(AVOID_DISTANCE);
-
-    const target = opponentTargetLateral(track, kart, player, spec.preferredLateral, AVOID_DISTANCE);
-    expect(target.avoided).toBe(true);
-    expect(target.lateral).toBeGreaterThan(0); // pushed to the far side (away from the player)
-    const input = opponentInput(track, kart, player, spec);
-    expect(input.steer).toBeLessThan(0); // steers toward the right side
+    const input = opponentInput(track, kart, spec);
+    // on its own line: near-straight steering, full pace — no avoidance
+    // veer, no slowdown, no distance-keeping of any kind
+    expect(Math.abs(input.steer)).toBeLessThan(0.25);
+    expect(input.throttle).toBeGreaterThan(0.8);
   });
 
-  test('keeps the preferred line when the player is far away', () => {
-    const spec = DEFAULT_OPPONENTS[1]!;
-    const kart = freshSpawn(spec);
-    const player = createKart(2000, 2000, 0);
-    const target = opponentTargetLateral(track, kart, player, spec.preferredLateral, AVOID_DISTANCE);
-    expect(target.avoided).toBe(false);
-    expect(target.lateral).toBe(spec.preferredLateral);
-  });
-
-  test('avoidance target stays inside the ribbon', () => {
-    const spec = DEFAULT_OPPONENTS[0]!;
-    const kart = freshSpawn(spec);
-    const n = track.closestPoint(kart.x, kart.z);
-    const ahead = track.getSample((n.index + 4) % track.samples.length);
-    const player = createKart(ahead.x + ahead.nx * spec.preferredLateral, ahead.z + ahead.nz * spec.preferredLateral, 0);
-    const target = opponentTargetLateral(track, kart, player, spec.preferredLateral, AVOID_DISTANCE);
-    expect(Math.abs(target.lateral)).toBeLessThanOrEqual(track.halfWidth - 0.1);
-  });
-
-  test('a cruising opponent swings off a stationary player (no-contact pass)', () => {
+  test('sweeps past a stationary player on its own line — no veer, no slowdown', () => {
     const spec = DEFAULT_OPPONENTS[0]!;
     const kart = freshSpawn(spec);
     const n = track.closestPoint(kart.x, kart.z);
@@ -169,18 +153,21 @@ describe('computer players: avoidance', () => {
       ahead.z + ahead.nz * spec.preferredLateral,
       Math.atan2(ahead.tx, ahead.tz),
     );
-    // stationary player, kart accelerates from spawn
-    let swung = false;
+    // stationary player directly ahead on the kart's own line. The kart
+    // accelerates into the contact and physically pushes through it.
+    let maxDeviation = 0;
     for (let i = 0; i < 60 * 5; i++) {
-      const input = opponentInput(track, kart, player, spec, { avoidDistance: 12 });
+      const input = opponentInput(track, kart, spec);
       stepKart(kart, input, track, 1 / 60, DEFAULT_OPPONENT_PHYSICS);
+      resolveCollisions(player, [kart]);
       const lat = lateralOffset(track, kart.x, kart.z);
-      if (lat > spec.preferredLateral + 1.2) swung = true; // swings to the far side
+      maxDeviation = Math.max(maxDeviation, Math.abs(lat - spec.preferredLateral));
     }
-    expect(swung).toBe(true);
+    // never drifts far off its preferred line, even through contact
+    expect(maxDeviation).toBeLessThan(2.0);
   });
 
-  test('chasing player never overlaps the opponent mid-race (realistic lines)', () => {
+  test('a chasing player never overlaps the opponent mid-race (realistic lines)', () => {
     const spec = DEFAULT_OPPONENTS[0]!;
     // opponent ahead on its preferred line, player behind on the centerline
     const kart = freshSpawn(spec);
@@ -191,23 +178,19 @@ describe('computer players: avoidance', () => {
     }
     let collided = 0;
     let minDist = 99;
-    let swung = false;
     for (let i = 0; i < 60 * 40; i++) {
-      const input = opponentInput(track, kart, player, spec);
+      const input = opponentInput(track, kart, spec);
       stepKart(kart, input, track, 1 / 60, DEFAULT_OPPONENT_PHYSICS);
       const pSteer = steerInputTowardCenterline(track, player, 30);
       stepKart(player, { throttle: 1, steer: pSteer, handbrake: false }, track, 1 / 60, DEFAULT_PHYSICS);
       resolveCollisions(player, [kart]);
-      const latK = lateralOffset(track, kart.x, kart.z);
-      if (Math.abs(latK - spec.preferredLateral) > 2.0) swung = true;
       const d = Math.hypot(player.x - kart.x, player.z - kart.z);
       minDist = Math.min(minDist, d);
       if (obbCollision(player, kart)) collided++;
     }
-    // boxes never overlap mid-race; the kart is seen veering off its preferred line
+    // boxes never overlap mid-race (contact is physical, not dodged)
     expect(collided).toBe(0);
     expect(minDist).toBeLessThan(7); // the player still gets alongside the kart
-    expect(swung).toBe(true);
   }, 60_000);
 });
 
@@ -300,7 +283,7 @@ describe('computer players: lap integration', () => {
     const specs = DEFAULT_OPPONENTS;
     const karts = specs.map((spec) => freshSpawn(spec));
 
-    // faraway player so avoidance never triggers (avoidance has its own tests)
+    // faraway player (the kart never distresses from the player)
     const player = createKart(2000, 2000, 0);
 
     const timers = specs.map(() => new RaceTimer(0));
@@ -317,7 +300,7 @@ describe('computer players: lap integration', () => {
     while (raceTime < maxSeconds && lapEvents.length < specs.length) {
       raceTime += dt;
       for (let i = 0; i < karts.length; i++) {
-        const input = opponentInput(track, karts[i]!, player, specs[i]!);
+        const input = opponentInput(track, karts[i]!, specs[i]!);
         stepKart(karts[i]!, input, track, dt, DEFAULT_OPPONENT_PHYSICS);
         const nearest = track.closestPoint(karts[i]!.x, karts[i]!.z);
         maxOffs[i] = Math.max(maxOffs[i] ?? 0, nearest.distance);
@@ -345,13 +328,186 @@ describe('opponent lateral lines vs player', () => {
     let kart = freshSpawn(DEFAULT_OPPONENTS[0]!);
     const player = createKart(2000, 2000, 0);
     for (let i = 0; i < 60 * 4; i++) {
-      const input = opponentInput(track, kart, player, DEFAULT_OPPONENTS[0]!);
+      const input = opponentInput(track, kart, DEFAULT_OPPONENTS[0]!);
       stepKart(kart, input, track, 1 / 60, DEFAULT_OPPONENT_PHYSICS);
       const lat = lateralOffset(track, kart.x, kart.z);
       expect(Math.abs(lat)).toBeGreaterThan(2); // never near the player's centerline
       if (i === 0) expect(Math.abs(lat - DEFAULT_OPPONENTS[0]!.preferredLateral)).toBeLessThan(1.5);
     }
     expect(forwardSpeed(kart)).toBeGreaterThan(0);
+  });
+});
+
+describe('computer players: rubber banding', () => {
+  test('relativeProgress is positive when the player is ahead', () => {
+    const spec = DEFAULT_OPPONENTS[0]!;
+    const kart = freshSpawn(spec);
+    const n = track.closestPoint(kart.x, kart.z);
+    const ahead = track.getSample((n.index + 40) % track.samples.length);
+    const player = createKart(ahead.x, ahead.z, 0);
+    expect(relativeProgress(track, kart, player)).toBeGreaterThan(0);
+  });
+
+  test('relativeProgress is negative when the player is behind', () => {
+    const spec = DEFAULT_OPPONENTS[0]!;
+    const kart = freshSpawn(spec);
+    const n = track.closestPoint(kart.x, kart.z);
+    const behind = track.getSample((n.index + track.samples.length - 40) % track.samples.length);
+    const player = createKart(behind.x, behind.z, 0);
+    expect(relativeProgress(track, kart, player)).toBeLessThan(0);
+  });
+
+  test('relativeProgress is zero when kart and player are level', () => {
+    const spec = DEFAULT_OPPONENTS[0]!;
+    const kart = freshSpawn(spec);
+    const player = createKart(kart.x, kart.z, 0);
+    expect(relativeProgress(track, kart, player)).toBeCloseTo(0, 1);
+  });
+
+  test('relativeProgress wraps across the start/finish line (short way around)', () => {
+    // kart just before the line, player just after it (end vs beginning)
+    const kart = createKart(0, 0, 0);
+    const kartP = track.pointAt(0.99, 0);
+    kart.x = kartP.x;
+    kart.z = kartP.z;
+    const player = createKart(0, 0, 0);
+    const playerP = track.pointAt(0.01, 0);
+    player.x = playerP.x;
+    player.z = playerP.z;
+    const rel = relativeProgress(track, kart, player);
+    expect(rel).toBeGreaterThan(0); // player ahead by 2% of the lap
+
+    // reversed: kart just after the line, player just before it
+    const kart2 = createKart(0, 0, 0);
+    kart2.x = playerP.x;
+    kart2.z = playerP.z;
+    const player2 = createKart(0, 0, 0);
+    player2.x = kartP.x;
+    player2.z = kartP.z;
+    expect(relativeProgress(track, kart2, player2)).toBeLessThan(0);
+  });
+
+  test('rubberBandFactor has no boost when the player is level or behind', () => {
+    expect(rubberBandFactor(0)).toBe(1);
+    expect(rubberBandFactor(-10)).toBe(1);
+    expect(rubberBandFactor(-100)).toBe(1);
+  });
+
+  test('rubberBandFactor ramps up to the max boost at full distance', () => {
+    expect(rubberBandFactor(RUBBER_BAND_FULL_BOOST_AT)).toBeCloseTo(1 + RUBBER_BAND_MAX_BOOST, 6);
+    const mid = rubberBandFactor(RUBBER_BAND_FULL_BOOST_AT / 2);
+    expect(mid).toBeGreaterThan(1);
+    expect(mid).toBeLessThan(1 + RUBBER_BAND_MAX_BOOST);
+  });
+
+  test('rubberBandFactor caps at the max boost once the gap is fully ahead', () => {
+    expect(rubberBandFactor(RUBBER_BAND_FULL_BOOST_AT * 2)).toBeCloseTo(1 + RUBBER_BAND_MAX_BOOST, 6);
+    expect(rubberBandFactor(RUBBER_BAND_FULL_BOOST_AT * 10)).toBeCloseTo(1 + RUBBER_BAND_MAX_BOOST, 6);
+  });
+
+  test('rubberBandFactor honors custom maxBoost/fullBoostAt', () => {
+    expect(rubberBandFactor(50, { maxBoost: 0.5, fullBoostAt: 50 })).toBeCloseTo(1.5, 6);
+    expect(rubberBandFactor(25, { maxBoost: 0.5, fullBoostAt: 50 })).toBeCloseTo(1.25, 6);
+  });
+
+  test('boosted kart keeps throttle instead of braking past the old ceiling', () => {
+    // straight-line chase: player well ahead (far away, no physical contact),
+    // kart already over the old 64 ceiling
+    const circleTrack = makeCircleTrack(300);
+    const spec = DEFAULT_OPPONENTS[0]!;
+    const spawnP = circleTrack.pointAt(0.05, 0);
+    const tangent = circleTrack.tangentAt(0.05);
+    const kart = createKart(spawnP.x, spawnP.z, Math.atan2(tangent.tx, tangent.tz));
+    kart.vx = Math.sin(kart.heading) * 70;
+    kart.vz = Math.cos(kart.heading) * 70;
+    const n = circleTrack.closestPoint(kart.x, kart.z);
+    const ahead = circleTrack.getSample((n.index + 40) % circleTrack.samples.length);
+    const player = createKart(ahead.x, ahead.z, 0);
+
+    const rel = relativeProgress(circleTrack, kart, player);
+    const rb = rubberBandFactor(rel);
+    expect(rb).toBeGreaterThan(1); // player far ahead => boosted
+
+    // over the old ceiling: normally it would brake back to 64
+    const unboosted = opponentInput(circleTrack, kart, spec);
+    expect(unboosted.throttle).toBeLessThan(0);
+    // with the rubber band the boosted ceiling lifts the braking threshold
+    const boosted = opponentInput(circleTrack, kart, spec, { rubberBand: rb });
+    expect(boosted.throttle).toBeGreaterThan(0);
+  });
+
+  test('the boost does not lift corner targets — kart still brakes in corners', () => {
+    // find the tightest corner on the track and put the kart at speed in it
+    let minRadius = Infinity;
+    let cornerIndex = 0;
+    for (let i = 0; i < track.samples.length; i += 2) {
+      const r = track.radiusAt(i);
+      if (r < minRadius) {
+        minRadius = r;
+        cornerIndex = i;
+      }
+    }
+    const s = track.getSample(cornerIndex);
+    const heading = Math.atan2(s.tx, s.tz);
+    const spec = DEFAULT_OPPONENTS[0]!;
+    const kart = createKart(s.x, s.z, heading);
+    kart.vx = Math.sin(kart.heading) * 70; // well over any corner target
+    kart.vz = Math.cos(kart.heading) * 70;
+    // player well ahead (far away) so the band is active
+    const ahead = track.getSample((cornerIndex + 40) % track.samples.length);
+    const player = createKart(ahead.x, ahead.z, 0);
+
+    const rel = relativeProgress(track, kart, player);
+    const rb = rubberBandFactor(rel);
+    expect(rb).toBeGreaterThan(1);
+
+    const boosted = opponentInput(track, kart, spec, { rubberBand: rb });
+    const unboosted = opponentInput(track, kart, spec);
+    // both karts must still brake at a corner target (the band is straight-only)
+    expect(boosted.throttle).toBeLessThan(0);
+    expect(unboosted.throttle).toBeLessThan(0);
+    expect(boosted.throttle).toBe(unboosted.throttle);
+  });
+
+  test('boosted physics lets the kart chase past its normal top speed', () => {
+    // engine-style: the engine raises cap + accel when the player is ahead.
+    // Same start, one simulated second, benchmarked in the start straight.
+    const spec = DEFAULT_OPPONENTS[0]!;
+    const spawn = track.pointAt(0.038, -3.4);
+    const tangent = track.tangentAt(0.038);
+    const kart = createKart(spawn.x, spawn.z, Math.atan2(tangent.tx, tangent.tz));
+    const n = track.closestPoint(kart.x, kart.z);
+    const ahead = track.getSample((n.index + 60) % track.samples.length);
+    const player = createKart(ahead.x, ahead.z, 0);
+
+    const rel = relativeProgress(track, kart, player);
+    const rb = rubberBandFactor(rel);
+    expect(rb).toBeGreaterThan(1);
+
+    const boosted = createKart(spawn.x, spawn.z, kart.heading);
+    const base = createKart(spawn.x, spawn.z, kart.heading);
+    for (const k of [boosted, base]) {
+      k.vx = Math.sin(k.heading) * 64;
+      k.vz = Math.cos(k.heading) * 64;
+    }
+    const boostedPhysics = {
+      ...DEFAULT_OPPONENT_PHYSICS,
+      maxForwardSpeed: DEFAULT_OPPONENT_PHYSICS.maxForwardSpeed * rb,
+      accel: DEFAULT_PHYSICS.accel * rb,
+    };
+    const dt = 1 / 60;
+    for (let i = 0; i < 60; i++) {
+      stepKart(boosted, { steer: 0, throttle: 1, handbrake: false }, track, dt, boostedPhysics);
+      stepKart(base, { steer: 0, throttle: 1, handbrake: false }, track, dt, DEFAULT_OPPONENT_PHYSICS);
+    }
+    const boostedSpeed = forwardSpeed(boosted);
+    const baseSpeed = forwardSpeed(base);
+    expect(boostedSpeed).toBeGreaterThan(baseSpeed);
+    expect(boostedSpeed).toBeGreaterThan(DEFAULT_OPPONENT_PHYSICS.maxForwardSpeed);
+    expect(baseSpeed).toBeLessThanOrEqual(DEFAULT_OPPONENT_PHYSICS.maxForwardSpeed + 0.01);
+    // both stay on the ribbon over the simulated seconds
+    expect(track.closestPoint(boosted.x, boosted.z).distance).toBeLessThan(track.halfWidth);
+    expect(track.closestPoint(base.x, base.z).distance).toBeLessThan(track.halfWidth);
   });
 });
 

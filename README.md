@@ -35,6 +35,8 @@ The kart is deliberately **less grippy at near-max speed** (roughly 44–58 u/s)
 turn hard while flat out and the back end slides, and you need to slow down to
 regain traction. The computer players keep full grip and a higher top speed, so
 they stay hard to catch — learn the track, brake early, and carry your lines.
+And when you lead, the field chases: the rubber band lifts the AI's straight-line
+ceiling and pace so taking the lead stays an earned position.
 
 ## Development
 
@@ -70,7 +72,9 @@ src/
                      multi-touch tracker, pointer-event wiring
     autopilot.ts     pure centerline-following steering (used in tests)
     opponents.ts     nine computer players: three-line grid, distinct lines/colors,
-                     speed-proportional braking, chase avoidance, OBB collisions (SAT)
+                     speed-proportional braking, full pace at the player (no
+                     distance-keeping), rubber banding (AI chases the leader),
+                     OBB collisions (SAT)
     kart.ts          kart mesh (steer-group front wheels, body roll/pitch)
     world.ts         sky, ground, track ribbon, scenery assembly
     engine.ts        game loop (menu → countdown → GO → running), collisions, camera, HUD,
@@ -79,7 +83,7 @@ src/
     audio.ts         Web Audio engine: engine tones, drift gain by slip, countdown beeps,
                      lap jingle
     hud.ts           HUD driver (lap time, best/last, speed, messages)
-tests/               bun:test — unit, integration and opponent coverage (135 tests)
+tests/               bun:test — unit, integration and opponent coverage (144 tests)
 ```
 
 Design highlights:
@@ -90,9 +94,10 @@ Design highlights:
   computer players opt out of the fade entirely.
 - **Nine computer players in three distinct lines** (−3.4 / 0.0 / +3.4), staggered
   ~17 units longitudinally, with distinct chassis colors and speed factors
-  (1.08–1.24) and full grip at a higher top speed (68 u/s). They follow their line,
-  slow in corners, swing away to avoid the player, and use OBB collisions with the
-  player plus a light opponent-vs-opponent push.
+  (1.08–1.24) and full grip at a higher top speed (68 u/s). They follow their line
+  at full pace — no deliberate distance-keeping from the player, with any contact
+  settled physically by OBB collisions (plus a light opponent-vs-opponent push)
+  — and rubber-band when the player is ahead.
 - **All logic is pure and testable** — every tuning decision (track shape, physics,
   AI, scenery, timer) has headless unit tests; the renderer is excluded.
 
@@ -102,10 +107,10 @@ Design highlights:
 bun test
 ```
 
-135 tests across 10 files: track/physics/timer/scenery/audio/input/touch units, the
+144 tests across 10 files: track/physics/timer/scenery/audio/input/touch units, the
 high-speed grip fade (pure curve + faded vs full-grip sliding behavior), opponent
-spawning/lines/avoidance/chase/OBB, lap integration for all nine karts, an
-arcade-menu lifecycle/validation suite, and a full-lap autopilot smoke test
+spawning/lines/presence/rubber-banding/OBB, lap integration for all nine karts,
+an arcade-menu lifecycle/validation suite, and a full-lap autopilot smoke test
 through the real physics.
 
 ## Why "InkKart"?

@@ -14,10 +14,11 @@ import {
   DEFAULT_OPPONENT_PHYSICS,
   spawnOpponent,
   opponentInput,
-  opponentTargetLateral,
   resolveCollisions,
   pushApart,
   lateralOffset,
+  relativeProgress,
+  rubberBandFactor,
   type OpponentSpec,
 } from './opponents';
 
@@ -28,6 +29,7 @@ interface OpponentEntry {
   lastSteer: number;
   lastThrottle: number;
   lastTargetLateral: number;
+  lastRubberBand: number;
 }
 
 export interface GameSnapshot {
@@ -139,6 +141,7 @@ export class GameEngine {
         lastSteer: 0,
         lastThrottle: 0,
         lastTargetLateral: spec.preferredLateral,
+        lastRubberBand: 1,
       });
     }
     this.resetOpponents();
@@ -232,6 +235,7 @@ export class GameEngine {
       opp.lastSteer = 0;
       opp.lastThrottle = 0;
       opp.lastTargetLateral = opp.spec.preferredLateral;
+      opp.lastRubberBand = 1;
     }
     this.updateOpponentVisuals(0);
   }
@@ -251,6 +255,7 @@ export class GameEngine {
     throttle: number;
     targetLateral: number;
     lateral: number;
+    rubberBand: number;
   }> {
     return this.opponents.map((opp) => {
       const nearest = this.track.closestPoint(opp.state.x, opp.state.z);
@@ -268,6 +273,7 @@ export class GameEngine {
         throttle: opp.lastThrottle,
         targetLateral: opp.lastTargetLateral,
         lateral: lateralOffset(this.track, opp.state.x, opp.state.z),
+        rubberBand: opp.lastRubberBand,
       };
     });
   }
@@ -441,13 +447,27 @@ export class GameEngine {
     this.steerSmooth = smoothSteer(this.steerSmooth, input.steer, dt);
     stepKart(this.kart, { throttle: input.throttle, steer: this.steerSmooth, handbrake: input.handbrake }, this.track, dt, DEFAULT_PHYSICS);
 
-    // computer players: follow the track, vary their lines, avoid the player
+    // computer players: follow their lines at full pace (no distance-keeping
+    // from the player — contact is settled by the physical collisions below),
+    // and rubber-band when the player is ahead of them (chase harder)
     for (const opp of this.opponents) {
-      const opponentInputData = opponentInput(this.track, opp.state, this.kart, opp.spec);
-      stepKart(opp.state, opponentInputData, this.track, dt, DEFAULT_OPPONENT_PHYSICS);
+      const rel = relativeProgress(this.track, opp.state, this.kart);
+      const rb = rubberBandFactor(rel);
+      const opponentInputData = opponentInput(this.track, opp.state, opp.spec, { rubberBand: rb });
+      // raise the physical pace (top speed + acceleration) so the band
+      // actually lets the field chase past its normal ceiling
+      const physics = rb > 1
+        ? {
+            ...DEFAULT_OPPONENT_PHYSICS,
+            maxForwardSpeed: DEFAULT_OPPONENT_PHYSICS.maxForwardSpeed * rb,
+            accel: DEFAULT_PHYSICS.accel * rb,
+          }
+        : DEFAULT_OPPONENT_PHYSICS;
+      stepKart(opp.state, opponentInputData, this.track, dt, physics);
       opp.lastSteer = opponentInputData.steer;
       opp.lastThrottle = opponentInputData.throttle;
-      opp.lastTargetLateral = opponentTargetLateral(this.track, opp.state, this.kart, opp.spec.preferredLateral).lateral;
+      opp.lastTargetLateral = opp.spec.preferredLateral;
+      opp.lastRubberBand = rb;
     }
     // bounding-box collisions: player vs opponents, plus a light
     // opponent-vs-opponent push so they don't share a lane

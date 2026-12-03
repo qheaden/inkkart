@@ -2,18 +2,19 @@
 
 Nine computer players racing alongside the player: three-line grid, distinct
 lines/colors/speed factors, corner-aware speed control with braking,
-player-avoidance, and OBB-based collision resolution (player vs AI and AI vs
-AI). The same pure logic is also used for the browser smoke test through a
-centerline-following autopilot.
+**rubber banding** (the field chases down the leader), and OBB-based collision
+resolution (player vs AI and AI vs AI). The same pure logic is also used for
+the browser smoke test through a centerline-following autopilot.
 
 **Source:** `src/game/opponents.ts`, `src/game/autopilot.ts`
 **Tests:** `tests/opponents.test.ts`, `tests/integration.test.ts`
 
 ## Purpose
 
-Give the field distinct personalities and make them hard to catch without
-gaming the player: they drive their own preferred line, brake into corners,
-swing away when the player is in their way, and never share a lane.
+Give the field distinct personalities and make them hard to catch: they drive
+their own preferred line at full pace — no deliberate distance-keeping from
+the player, just contact settled physically by the OBB collisions — brake into
+corners, never share a lane, and chase down whoever leads.
 
 ## Grid layout
 
@@ -36,23 +37,50 @@ swing away when the player is in their way, and never share a lane.
 - `MAX_OPPONENT_SPEED = 64` — straight-line target speed ceiling.
 - `RIBBON_MARGIN = 1.7` — karts keep this margin inside the asphalt.
 
+## Rubber banding
+
+The field chases whoever leads. Once the player is ahead of an opponent the
+opponent's pace is boosted — same line, same corner braking, but a raised
+straight-line ceiling and a faster physical limit — so leading stays a hard-
+earned position instead of a safe one.
+
+- `relativeProgress(track, kart, player)` — wrap-safe signed progress gap in
+  world units: positive when the player is ahead, negative behind, zero when
+  level. Built from centerline progress, so the race wraps correctly across
+  the start/finish line.
+- `rubberBandFactor(relative)` — 1 (no boost) when the player is level with
+  or behind the kart; ramps linearly to `1 + RUBBER_BAND_MAX_BOOST` (1.35) once
+  the player is `RUBBER_BAND_FULL_BOOST_AT` (30 u) ahead; capped thereafter.
+  Never below 1 — the field never slows down to help a lead stay.
+- The engine raises the boosted kart's physical pace per frame:
+  `maxForwardSpeed × rb` and `accel × rb` (both derived from
+  `DEFAULT_OPPONENT_PHYSICS`/`DEFAULT_PHYSICS`), so the boost actually out-
+  runs the plain 68/64 ceiling instead of being swallowed by the drag
+  equilibrium. Corner limits are untouched; the band only lifts the
+  straight-line target in `opponentInput`.
+- `opponentInput` takes `opts.rubberBand` (default 1); with it, a kart on a
+  straight (sqrt-radius speed ≥ 64) targets `MAX_OPPONENT_SPEED × rb` instead
+  of 64, and keeps throttle up instead of braking back to the old pace.
+- `getOpponents()` exposes per-kart `rubberBand` for browser verification.
+
 ## Per-frame control (`opponentInput`)
 
-1. **Line choice**: `opponentTargetLateral` defaults to the spec's preferred
-   lateral line. When the player is within `AVOID_DISTANCE = 12` units, the
-   kart swings to the side of the ribbon *opposite* the player's side (if the
-   player is dead-ahead on centerline, it swings to the side the preferred
-   line is not on).
+The kart is intentionally **player-insensitive**: it does not keep its distance,
+swerve away, or ease off around the player — it drives its line and its pace,
+and any contact is settled by the physical OBB collision resolution below.
+
+1. **Line choice**: the spec's preferred lateral line, clamped just inside the
+   asphalt (`halfWidth − RIBBON_MARGIN`).
 2. **Steering**: aim at a centerline sample `lookahead` samples ahead of the
-   kart, offset by the target lateral line. Corner-aware lookahead: shorter
-   (down to 9, or 12 for evasive swings) in sharp corners so the aim point
-   stays on the ribbon; longer on straights. When avoiding the player the aim
-   point is pulled closer (≤ 12) so the swing completes in time.
+   kart, offset by the preferred line. Corner-aware lookahead: shorter
+   (down to 9) in sharp corners so the aim point stays on the ribbon; longer
+   on straights.
 3. **Throttle**: the slowest corner ahead in a ~1.5×forward-speed window
    (min 30, max 96 samples; `radiusAt` over the window) decides the target
-   speed: `max(16, min(64, 7.2 × sqrt(radius)))`, straights ⇒ 64. Throttle is
+   speed: `max(16, min(64, 7.2 × sqrt(radius)))`, straights ⇒ 64 (or
+   `64 × rubberBandFactor` when the player is ahead — see Rubber banding).
+   Throttle is
    - `-0.9` (braking) when moving faster than the corner allows,
-   - `0.5`/`0.85` when evasive,
    - otherwise `1` (× `speedFactor`), reduced to `0.45` when steering hard.
    Throttle is clamped to [-1, 1].
 
